@@ -9,6 +9,7 @@
 net=/proc/sys/net
 ipv6_disable=/sys/module/ipv6/parameters/disable
 conf_dir=/etc/sysctl.d
+jb_path=/usr/local/bin/jb
 header='# Managed by jb (wwpanni/jiaoben)'
 
 is_root() { (( EUID == 0 )); }
@@ -190,9 +191,28 @@ set_ipv6() {
     apply_change ipv6 "$target"
 }
 
+uninstall_jb() {
+    if [[ ! -e $jb_path && ! -L $jb_path ]]; then
+        echo '未安装 jb，无需卸载。'
+        return 1
+    fi
+    echo '卸载会保留 BBR 和 IPv6 的当前设置及开机配置。'
+    confirm "确定卸载 jb 脚本（仅删除 $jb_path）？" || return 1
+    # 只处理安装器写入的普通文件，不删除临时运行的脚本、链接或其他同名程序。
+    if [[ -L $jb_path || ! -f $jb_path ]] || ! grep -Fxq '# wwpanni/jiaoben: jb' "$jb_path"; then
+        echo "无法确认 $jb_path 是本项目安装的脚本，已拒绝删除。" >&2
+        return 1
+    fi
+    if ! rm -- "$jb_path"; then
+        echo '卸载失败，请检查文件权限。' >&2
+        return 1
+    fi
+    echo 'jb 已卸载，网络设置未更改。'
+}
+
 usage() {
     printf '%s\n' 'jb · Linux 网络管理' \
-        '  jb           打开交互菜单，切换 BBR 或 IPv6（修改需 root）' \
+        '  jb           打开菜单，切换 BBR 或 IPv6，按 9 卸载脚本（修改需 root）' \
         '  jb --status  只查看当前状态' \
         '  jb --help    显示帮助' \
         '  项目地址：https://github.com/wwpanni/jiaoben'
@@ -220,6 +240,7 @@ main() {
             off)   echo '  2) 开启 IPv6' ;;
             mixed) printf '  2) 全部开启 IPv6\n  3) 全部关闭 IPv6\n' ;;
         esac
+        echo '  9) 卸载 jb 脚本'
         echo '  0) 退出'
         is_root || echo '  当前为只读模式，修改请使用 root 运行 jb。'
         printf '\n请选择（回车刷新）：'
@@ -235,6 +256,8 @@ main() {
             set_ipv6 0
         elif [[ $choice == 2 && $v6_mode == on || $choice == 3 && $v6_mode == mixed ]]; then
             set_ipv6 1
+        elif [[ $choice == 9 ]]; then
+            uninstall_jb && return 0
         else
             echo '无效选项，请重新输入。'
         fi

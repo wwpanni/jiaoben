@@ -84,6 +84,7 @@ class NetworkSwitchTests(unittest.TestCase):
         harness = r'''
             source "$1" || exit 1
             net=$2; conf_dir=$net/sysctl.d; ipv6_disable=$net/disable
+            jb_path=$net/jb
             unset SSH_CLIENT SSH_CONNECTION
             is_root() { return 0; }
             modprobe() { return 1; }
@@ -92,6 +93,40 @@ class NetworkSwitchTests(unittest.TestCase):
                                 input=keys, text=True, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, timeout=5, check=True)
         return result.stdout
+
+    def test_uninstall_only_removes_jb_and_exits(self):
+        installed = self.root / 'jb'
+        installed.write_bytes(SCRIPT.read_bytes())
+        self.menu('1\ny\n2\ny\n0\n')
+        configs = {p: p.read_bytes() for p in self.config.iterdir()}
+        output = self.menu('9\ny\n1\ny\n0\n')
+        self.assertIn('9) 卸载 jb 脚本', output)
+        self.assertIn('jb 已卸载', output)
+        self.assertEqual(output.count('请选择'), 1)
+        self.assertFalse(installed.exists())
+        self.assertEqual(self.cc.read_text(), 'bbr\n')
+        self.assertTrue(all(s.read_text() == '1\n' for s in self.switches))
+        self.assertEqual({p: p.read_bytes() for p in self.config.iterdir()}, configs)
+
+    def test_uninstall_cancel_no_permission_and_failure(self):
+        installed = self.root / 'jb'
+        installed.write_bytes(SCRIPT.read_bytes())
+        for keys in ('9\n\n0\n', '9\nn\n0\n', '9\n'):
+            self.assertIn('已取消', self.menu(keys))
+        self.assertIn('没有修改权限', self.menu('9\ny\n0\n', 'is_root() { return 1; }'))
+        self.assertIn('卸载失败', self.menu('9\ny\n0\n', 'rm() { return 1; }'))
+        self.assertEqual(installed.read_bytes(), SCRIPT.read_bytes())
+
+    def test_uninstall_refuses_missing_foreign_and_linked_files(self):
+        self.assertIn('未安装 jb', self.menu('9\n0\n'))
+        installed = self.root / 'jb'
+        installed.write_text('other program\n')
+        self.assertIn('拒绝删除', self.menu('9\ny\n0\n'))
+        self.assertEqual(installed.read_text(), 'other program\n')
+        linked = self.root / 'link'
+        linked.symlink_to(SCRIPT)
+        self.assertIn('拒绝删除', self.menu('9\ny\n0\n', 'jb_path=$net/link'))
+        self.assertTrue(linked.is_symlink())
 
     def test_bbr_round_trip_and_independent_configs(self):
         output = self.menu('1\ny\n2\ny\n0\n')

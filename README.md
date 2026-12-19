@@ -36,6 +36,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/wwpanni/jiaoben/main/jb.sh)
 
   1) 开启 BBR
   2) 关闭 IPv6
+  9) 卸载 jb 脚本
   0) 退出
 
 请选择（回车刷新）：
@@ -52,10 +53,10 @@ bash <(curl -fsSL https://raw.githubusercontent.com/wwpanni/jiaoben/main/jb.sh)
 
 切换成功后立即生效，并按功能分别写入 `/etc/sysctl.d/zz-net-bbr.conf` 和 `/etc/sysctl.d/zz-net-ipv6.conf`。系统启动时需加载 `sysctl.d`；网络管理器或其他配置可能覆盖这些设置，重启后可用 `jb --status` 核对。受限容器、缺少内核模块或内核启动参数 `ipv6.disable=1` 可能使开关不可用。
 
-只卸载命令、保留当前网络设置：
+### 交互卸载
 
-```bash
-rm -f /usr/local/bin/jb
-```
+以 root 运行 `jb`，选择 **`9) 卸载 jb 脚本`**，输入 `y` 确认，或直接回车取消。卸载成功后自动退出。如果旧版菜单没有选项 `9`，先重新执行上方的一键安装命令更新。
+
+卸载只删除本项目安装的 `/usr/local/bin/jb`，**保留 BBR、IPv6 的当前设置和开机配置**。不会删除同名的其他程序或符号链接。
 
 如需调整网络状态，请先通过 `jb` 切换到所需状态，再卸载。项目地址：[wwpanni/jiaoben](https://github.com/wwpanni/jiaoben)。
