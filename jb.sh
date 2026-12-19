@@ -9,7 +9,12 @@
 net=/proc/sys/net
 ipv6_disable=/sys/module/ipv6/parameters/disable
 conf_dir=/etc/sysctl.d
-jb_path=/usr/local/bin/jb
+jb_entry=/usr/local/bin/jb
+jb_path=''
+# 只认正在运行的 jb，不根据启动菜单时的工作目录猜测安装位置。
+if [[ ${BASH_SOURCE[0]##*/} == jb ]]; then
+    jb_path=$(readlink -f -- "${BASH_SOURCE[0]}") || jb_path=''
+fi
 header='# Managed by jb (wwpanni/jiaoben)'
 
 is_root() { (( EUID == 0 )); }
@@ -192,20 +197,34 @@ set_ipv6() {
 }
 
 uninstall_jb() {
+    local link=''
+    if [[ -z $jb_path ]]; then
+        echo '当前为临时运行，请执行已安装的 jb 再卸载。'
+        return 1
+    fi
     if [[ ! -e $jb_path && ! -L $jb_path ]]; then
         echo '未安装 jb，无需卸载。'
         return 1
     fi
+    printf '将删除脚本：%s\n' "$jb_path"
+    if [[ -L $jb_entry && $(readlink -- "$jb_entry") == "$jb_path" ]]; then
+        link=$jb_entry
+        printf '将移除全局链接：%s\n' "$link"
+    fi
     echo '卸载会保留 BBR 和 IPv6 的当前设置及开机配置。'
-    confirm "确定卸载 jb 脚本（仅删除 $jb_path）？" || return 1
-    # 只处理安装器写入的普通文件，不删除临时运行的脚本、链接或其他同名程序。
-    if [[ -L $jb_path || ! -f $jb_path ]] || ! grep -Fxq '# wwpanni/jiaoben: jb' "$jb_path"; then
+    confirm '确定卸载 jb 脚本？' || return 1
+    if [[ ${jb_path##*/} != jb || -L $jb_path || ! -f $jb_path ]] || ! grep -Fxq '# wwpanni/jiaoben: jb' "$jb_path"; then
         echo "无法确认 $jb_path 是本项目安装的脚本，已拒绝删除。" >&2
         return 1
     fi
     if ! rm -- "$jb_path"; then
         echo '卸载失败，请检查文件权限。' >&2
         return 1
+    fi
+    # 仅删除确认时列出且仍指向本次安装的链接，保留其他目录的新安装。
+    if [[ -n $link && -L $link && $(readlink -- "$link") == "$jb_path" ]] && ! rm -- "$link"; then
+        echo "脚本已删除，但未能移除全局链接：$link" >&2
+        return 0
     fi
     echo 'jb 已卸载，网络设置未更改。'
 }

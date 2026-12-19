@@ -4,18 +4,23 @@
 
 ## 一键安装 / 更新
 
-在 Debian、Ubuntu 等 Linux 主机上使用 **root 的 Bash 终端**执行以下命令。需要 `curl`；普通用户可先执行 `sudo -i`。
+在 Debian、Ubuntu 等 Linux 主机上使用 **root 的 Bash 终端**，先 `cd` 到希望保存脚本的目录，再执行以下命令。需要 `curl`；使用 `sudo -i` 时请先切换到 root，再选目录。
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/wwpanni/jiaoben/main/install.sh)
 ```
 
-安装到 `/usr/local/bin/jb`，在交互终端中会自动打开菜单。以后更新时重复执行同一条命令即可。安装或更新本身不会切换网络设置。
+**默认安装到当前目录**。例如在 `/opt/tools` 执行，脚本就保存在 `/opt/tools/jb`，`/usr/local/bin/jb` 只是指向它的快捷链接。在交互终端中安装后会自动打开菜单，不会自动修改网络设置。
+
+- **更新**：回到原安装目录，重新执行上面的命令。旧版直接装在 `/usr/local/bin/jb` 的脚本会自动迁移为链接。在 `/usr/local/bin` 本身安装时直接使用脚本，不创建链接。
+- **更换目录**：在新目录执行安装命令，全局 `jb` 会指向新位置，旧目录中的脚本仍保留。请勿直接移动或删除链接指向的文件。
+- **目录权限**：请选择由 root 管理、其他用户不可写的目录。脚本不会覆盖同名的其他程序。若安装在 `/root` 等私有目录，普通用户可能无法执行 `jb`。
 
 ## 日常使用
 
 ```bash
 jb             # 打开交互菜单
+./jb           # 在安装目录直接运行
 jb --status    # 只看状态，不修改配置
 jb --help      # 查看帮助
 ```
@@ -57,6 +62,6 @@ bash <(curl -fsSL https://raw.githubusercontent.com/wwpanni/jiaoben/main/jb.sh)
 
 以 root 运行 `jb`，选择 **`9) 卸载 jb 脚本`**，输入 `y` 确认，或直接回车取消。卸载成功后自动退出。如果旧版菜单没有选项 `9`，先重新执行上方的一键安装命令更新。
 
-卸载只删除本项目安装的 `/usr/local/bin/jb`，**保留 BBR、IPv6 的当前设置和开机配置**。不会删除同名的其他程序或符号链接。
+卸载前会显示实际路径，只删除正在运行的 `jb` 脚本及仍指向它的全局链接，**保留 BBR、IPv6 的当前设置和开机配置**。从旧目录运行 `./jb` 卸载旧副本，不会影响新目录的安装。临时运行的脚本不能卸载其他副本。
 
 如需调整网络状态，请先通过 `jb` 切换到所需状态，再卸载。项目地址：[wwpanni/jiaoben](https://github.com/wwpanni/jiaoben)。

@@ -13,13 +13,18 @@ class InstallerTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        self.dest = self.root / 'jb'
+        self.root = Path(tmp.name).resolve()
+        self.work = self.root / '安装 目录'
+        self.work.mkdir()
+        self.dest = self.work / 'jb'
+        self.bin_dir = self.root / 'bin'
+        self.entry = self.bin_dir / 'jb'
+        self.env = dict(os.environ, PATH=f'{self.bin_dir}:{os.environ["PATH"]}')
         self.download = self.root / 'download'
         self.download.write_bytes(SCRIPT.read_bytes())
         # Run the real installer with a local curl fixture and an isolated bin directory.
         installer = SCRIPT.with_name('install.sh').read_text()
-        installer = installer.replace('bin_dir=/usr/local/bin', 'bin_dir="$1"')
+        installer = installer.replace('bin_dir=/usr/local/bin', 'bin_dir="$fixture/bin"')
         installer = installer.replace('(( EUID == 0 ))', 'true')
         self.assertNotIn('/usr/local/bin', installer)
         self.installer = r'''
@@ -29,20 +34,36 @@ class InstallerTests(unittest.TestCase):
                 cp -- "$fixture/download" "${@: -1}"
             }
             fixture=$1
-        ''' + installer.replace('\ninstall_jb\n', '\ninstall_jb "$fixture"\n')
+        ''' + installer
 
-    def install(self):
+    def install(self, cwd=None):
         return subprocess.run(['bash', '-c', self.installer, 'test', self.root], stdin=subprocess.DEVNULL,
-                              capture_output=True, text=True, timeout=5)
+                              cwd=cwd or self.work, capture_output=True, text=True, timeout=5)
+
+    def prepare_uninstall(self):
+        # Only the test copy can uninstall without root; it cannot access the real global entry.
+        script = SCRIPT.read_text().replace('jb_entry=/usr/local/bin/jb', 'jb_entry="$TEST_ENTRY"')
+        self.assertNotIn('/usr/local/bin', script)
+        self.env['TEST_ENTRY'] = str(self.entry)
+        self.download.write_text(script.replace('(( EUID == 0 ))', 'true'))
+
+    def menu(self, path, keys='9\ny\n'):
+        if path == 'jb':
+            self.assertTrue(self.entry.is_file() and os.access(self.entry, os.X_OK))
+        return subprocess.run([path], cwd=self.root, input=keys, env=self.env, check=True,
+                              capture_output=True, text=True, timeout=5).stdout
 
     def test_install_run_and_update(self):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(str(self.dest), result.stdout)
+        self.assertFalse(self.dest.is_symlink())
+        self.assertTrue(self.entry.is_symlink())
+        self.assertEqual(self.entry.resolve(), self.dest)
         self.assertEqual(self.dest.read_bytes(), SCRIPT.read_bytes())
-        env = dict(os.environ, PATH=f'{self.root}:{os.environ["PATH"]}')
         for args, expected in [([], '请选择'), (['--status'], 'IPv6'), (['--help'], 'jb --status')]:
             run = subprocess.run(['jb', *args], input='0\n', capture_output=True, text=True,
-                                 env=env, check=True, timeout=5)
+                                 cwd=self.root, env=self.env, check=True, timeout=5)
             self.assertIn(expected, run.stdout)
             if args:
                 self.assertNotIn('请选择', run.stdout)
@@ -55,11 +76,71 @@ class InstallerTests(unittest.TestCase):
         self.download.write_text('# wwpanni/jiaoben: jb\nif\n')
         self.assertNotEqual(self.install().returncode, 0)
         self.assertEqual(self.dest.read_bytes(), SCRIPT.read_bytes())
-        self.assertFalse(list(self.root.glob('.jb.*')))
+        self.assertFalse(list(self.work.glob('.jb.*')))
+        self.assertEqual(self.entry.resolve(), self.dest)
         self.dest.write_text('other program\n')
         self.download.write_bytes(SCRIPT.read_bytes())
         self.assertNotEqual(self.install().returncode, 0)
         self.assertEqual(self.dest.read_text(), 'other program\n')
+
+    def test_migrate_global_file_and_uninstall_from_another_directory(self):
+        self.prepare_uninstall()
+        self.bin_dir.mkdir()
+        self.entry.write_text('# wwpanni/jiaoben: jb\n# old version\n')
+        self.assertEqual(self.install().returncode, 0)
+        self.assertTrue(self.entry.is_symlink())
+        self.assertEqual(self.entry.resolve(), self.dest)
+        unrelated = self.root / 'jb'
+        unrelated.write_text('keep\n')
+        output = self.menu('jb', '9\nn\n0\n')
+        self.assertIn(str(self.dest), output)
+        self.assertIn(str(self.entry), output)
+        self.assertTrue(self.entry.is_file())
+        self.assertIn('jb 已卸载', self.menu('jb'))
+        self.assertFalse(self.dest.exists())
+        self.assertFalse(self.entry.is_symlink())
+        self.assertEqual(unrelated.read_text(), 'keep\n')
+
+    def test_reinstall_elsewhere_and_uninstall_old_copy(self):
+        self.prepare_uninstall()
+        self.assertEqual(self.install().returncode, 0)
+        other = self.root / 'new'
+        other.mkdir()
+        self.assertEqual(self.install(other).returncode, 0)
+        self.assertEqual(self.entry.resolve(), other / 'jb')
+        self.assertIn('jb 已卸载', self.menu(self.dest))
+        self.assertFalse(self.dest.exists())
+        self.assertTrue(self.entry.is_file())
+        self.assertIn('jb 已卸载', self.menu(other / 'jb'))
+        self.assertFalse(self.entry.is_symlink())
+
+    def test_repair_missing_script_only_at_original_location(self):
+        self.bin_dir.mkdir()
+        self.entry.symlink_to(self.dest)
+        self.assertNotEqual(self.install(self.root).returncode, 0)
+        self.assertFalse((self.root / 'jb').exists())
+        self.assertEqual(self.install().returncode, 0)
+        self.assertEqual(self.entry.resolve(), self.dest)
+        self.assertEqual(self.dest.read_bytes(), SCRIPT.read_bytes())
+
+    def test_install_in_bin_does_not_link_to_itself(self):
+        self.prepare_uninstall()
+        self.bin_dir.mkdir()
+        self.assertEqual(self.install(self.bin_dir).returncode, 0)
+        self.assertFalse(self.entry.is_symlink())
+        self.assertEqual(self.entry.read_bytes(), self.download.read_bytes())
+        self.assertIn('jb 已卸载', self.menu(self.entry))
+        self.assertFalse(self.entry.exists())
+
+    def test_refuse_foreign_global_link_and_shared_directory(self):
+        self.work.chmod(0o777)
+        self.assertIn('目录不安全', self.install().stderr)
+        self.work.chmod(0o700)
+        self.bin_dir.mkdir()
+        self.entry.symlink_to(self.download)
+        self.assertNotEqual(self.install().returncode, 0)
+        self.assertFalse(self.dest.exists())
+        self.assertEqual(self.entry.resolve(), self.download)
 
 
 class NetworkSwitchTests(unittest.TestCase):
@@ -84,7 +165,7 @@ class NetworkSwitchTests(unittest.TestCase):
         harness = r'''
             source "$1" || exit 1
             net=$2; conf_dir=$net/sysctl.d; ipv6_disable=$net/disable
-            jb_path=$net/jb
+            jb_path=$net/jb; jb_entry=$net/bin/jb
             unset SSH_CLIENT SSH_CONNECTION
             is_root() { return 0; }
             modprobe() { return 1; }
